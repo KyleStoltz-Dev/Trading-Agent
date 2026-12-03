@@ -175,6 +175,28 @@ def test_symbol_change_is_not_lost_on_continuation():
     assert advance_workflow(eur, "continue").instrument == "EUR_USD"
 
 
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt, asyncio.CancelledError])
+def test_history_failure_does_not_leave_pending_turn(
+    db_session, request_scope, monkeypatch, failure,
+):
+    conversation = create_conversation(db_session, title="History outage", scope=request_scope)
+    history = Mock(side_effect=failure("history unavailable"))
+    monkeypatch.setattr(agent_gateway, "conversation_history", history)
+    provider = Mock(name="provider")
+    with pytest.raises(failure):
+        agent_gateway._run_prepared_agent_turn(
+            db_session, engine=Mock(), settings=Settings(), policy=PolicyEngine.load(),
+            scope=request_scope, conversation=conversation, message="Review my trades",
+            provider=provider, model="test", mode="balanced",
+        )
+    turns = list(db_session.scalars(select(ConversationTurn).where(
+        ConversationTurn.session_id == conversation.id,
+    )))
+    assert len(turns) == 2
+    assert all(turn.status == "failed" for turn in turns)
+    provider.complete.assert_not_called()
+
+
 def test_request_intent_is_frozen_when_another_interface_posts_a_later_turn(
     db_session, request_scope, monkeypatch,
 ):

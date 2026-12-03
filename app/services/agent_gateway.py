@@ -198,14 +198,6 @@ def _run_prepared_agent_turn(
         request_id=request_id,
         status="pending",
     )
-    history = conversation_history(
-        db,
-        conversation,
-        scope=scope,
-        playbook_version_id=playbook_version_id,
-        limit=settings.model_history_turn_limit,
-    )
-
     # A model cannot authorize its own side effects. The follow-up milestone is a
     # two-phase, exact-arguments voice confirmation grant.
     def deny_unconfirmed_action(_action: str, _arguments: dict) -> bool:
@@ -224,6 +216,12 @@ def _run_prepared_agent_turn(
     )
     agent.last_tool_audit = None
     try:
+        # History retrieval belongs to the durable request too. Its failure
+        # must not strand the committed user turn in the pending state.
+        history = conversation_history(
+            db, conversation, scope=scope, playbook_version_id=playbook_version_id,
+            limit=settings.model_history_turn_limit,
+        )
         evidence_context, evidence_references, _ = prepare_turn_context(
             db, settings, conversation, message, history,
             scope=scope, policy=policy, user_turn=user_turn,
