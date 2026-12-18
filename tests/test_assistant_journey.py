@@ -164,4 +164,3 @@ def test_news_size_confirm_save_chart_restart_review(
     stage = "review"
     reviewed = new_agent().respond("List my plans", conversation_session_id=conversation.id)
     assert "not an executed broker trade" in reviewed
-
