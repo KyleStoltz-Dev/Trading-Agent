@@ -474,6 +474,28 @@ def test_agent_executes_risk_tool_and_loads_runtime_policy() -> None:
     assert agent.last_route.mode == "balanced"
 
 
+def test_simple_sizing_renders_calculator_result_not_model_arithmetic() -> None:
+    class IncorrectNarration(RiskToolProvider):
+        def complete(self, *, execute_tool, **kwargs):
+            self.arguments["risk_percent"] = "0.5"
+            execute_tool("calculate_position_size", self.arguments)
+            return "Risk 5%, quantity 500."
+
+    agent = TradingAgent(
+        settings=Settings(), db=Mock(), engine=Mock(),
+        confirm_mutation=Mock(return_value=False), provider=IncorrectNarration(),
+    )
+    result = agent.respond("Size this hypothetical trade.")
+    assert "Risk: 0.5% of 10000 = 50.00" in result
+    assert "Quantity: 5.00000000 units" in result
+    assert "Nothing was saved" in result
+    assert "Risk 5%" not in result
+
+    # A later turn without a calculator call must not reuse stale sizing data.
+    agent.provider = StaticProvider("No calculation requested.")
+    assert agent.respond("Size is not what I want to discuss.") == "No calculation requested."
+
+
 def test_educational_request_can_load_other_framework_without_changing_strategy(
     monkeypatch,
 ) -> None:
@@ -703,6 +725,11 @@ def test_calendar_tools_describe_natural_defaults_and_on_demand_history() -> Non
 
     assert "today's news" in tools["get_economic_calendar"]["description"]
     assert "minimum importance 0" in tools["get_economic_calendar"]["description"]
+    for field in ("start", "end"):
+        schema = tools["get_economic_calendar"]["parameters"]["properties"][field]
+        assert schema["pattern"] == r"^\d{4}-\d{2}-\d{2}$"
+        assert "YYYY-MM-DD" in schema["description"]
+    assert "get_economic_calendar first" in tools["get_market_news"]["description"]
     assert "only when the trader explicitly asks" in (
         tools["get_economic_event_history"]["description"]
     )
@@ -712,6 +739,7 @@ def test_broker_review_and_sync_tools_support_natural_trade_history_flow() -> No
     tools = {tool["name"]: tool for tool in TOOLS}
 
     assert "holding-time patterns" in tools["get_broker_trade_history"]["description"]
+    assert "empty broker ledger" in tools["list_trade_plans"]["description"]
     assert "cannot place or modify orders" in tools["sync_broker_history"]["description"]
     policy = PolicyEngine.load().policy.tool_policy
     assert "get_broker_trade_history" in policy.deterministic_tools

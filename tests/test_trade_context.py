@@ -25,6 +25,16 @@ from app.services.trading_workflow import normalize_instrument_symbol
 from app.services.workspaces import RequestScope
 
 
+@pytest.mark.parametrize(("missing_read", "expected"), [
+    ("broker", None), ("positions", None), ("quote", []),
+])
+def test_unavailable_positions_are_unknown_not_an_empty_account(missing_read, expected):
+    broker = {"positions": [], "missing": [{"read": missing_read}]}
+    payload = model_trade_context_payload({"active_plan": None}, broker)
+    assert payload["broker"]["positions"] == expected
+    assert broker["positions"] == []
+
+
 def _candles(timeframe: str) -> tuple[Candle, ...]:
     now = datetime(2026, 9, 2, 12, tzinfo=UTC)
     return tuple(

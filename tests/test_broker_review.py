@@ -3,8 +3,31 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
+
 from app.models import BrokerConnection, ExecutionEvent, Fill, Instrument, Trade
-from app.services.broker_review import broker_trade_review, summarize_broker_trades
+from app.services.broker_review import (
+    broker_trade_review,
+    parse_review_days,
+    summarize_broker_trades,
+)
+
+
+@pytest.mark.parametrize("days", ["", "last month", "30.5", 0, -1, 3651, True, 1.5])
+def test_review_rejects_invalid_days_before_database_access(days):
+    with pytest.raises(ValueError, match="days must be an integer"):
+        broker_trade_review(None, scope=None, days=days)
+
+
+@pytest.mark.parametrize(("value", "expected"), [("null", None), ("30", 30), (None, None), (1, 1)])
+def test_review_normalizes_unambiguous_model_json_encodings(value, expected):
+    assert parse_review_days(value) == expected
+
+
+@pytest.mark.parametrize("limit", ["10", 0, 201, True, 1.5])
+def test_review_rejects_invalid_limit_before_database_access(limit):
+    with pytest.raises(ValueError, match="limit must be an integer"):
+        broker_trade_review(None, scope=None, limit=limit)
 
 
 def _fill(
