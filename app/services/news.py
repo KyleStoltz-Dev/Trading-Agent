@@ -24,6 +24,8 @@ _COUNTRY_CURRENCIES = {
     "switzerland": "CHF",
     "united kingdom": "GBP",
     "united states": "USD",
+    "us": "USD",
+    "usa": "USD",
 }
 
 

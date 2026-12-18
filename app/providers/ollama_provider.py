@@ -410,39 +410,49 @@ class OllamaProvider:
     ) -> dict[str, Any]:
         del content_type
         encoded = base64.b64encode(image_bytes).decode("ascii")
-        data = self._chat(
-            {
-                "model": model or self.model,
-                "messages": [
-                    {"role": "system", "content": instructions},
-                    {
-                        "role": "user",
-                        "content": user_context,
-                        "images": [encoded],
-                    },
-                ],
-                "format": output_schema,
-                "stream": False,
-                "think": _thinking_level(reasoning_effort),
-                "keep_alive": self.keep_alive,
-                "options": {
-                    "num_ctx": self.context_length,
-                    "temperature": 0,
+        payload = {
+            "model": model or self.model,
+            "messages": [
+                {"role": "system", "content": instructions},
+                {
+                    "role": "user",
+                    "content": user_context,
+                    "images": [encoded],
                 },
-            }
+            ],
+            "format": output_schema,
+            "stream": False,
+            "think": _thinking_level(reasoning_effort),
+            "keep_alive": self.keep_alive,
+            "options": {
+                "num_ctx": self.context_length,
+                "temperature": 0,
+                "num_predict": _prediction_budget(1800, reasoning_effort),
+            },
+        }
+        usage = TokenUsage()
+        for attempt in range(2):
+            data = self._chat(payload)
+            usage += _ollama_usage(data)
+            self.last_performance = _ollama_performance(data)
+            content = (data.get("message") or {}).get("content")
+            try:
+                result = json.loads(content) if isinstance(content, str) else None
+            except json.JSONDecodeError:
+                result = None
+            if isinstance(result, dict):
+                record_analysis_usage(self, usage)
+                return result
+            if attempt == 0:
+                payload = {
+                    **payload,
+                    "think": False,
+                    "options": {**payload["options"], "num_predict": 1800},
+                }
+        record_analysis_usage(self, usage)
+        raise RuntimeError(
+            "Ollama returned invalid structured chart analysis after a bounded retry"
         )
-        record_analysis_usage(self, _ollama_usage(data))
-        self.last_performance = _ollama_performance(data)
-        content = (data.get("message") or {}).get("content")
-        if not isinstance(content, str):
-            raise RuntimeError("Ollama did not return structured chart analysis")
-        try:
-            result = json.loads(content)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError("Ollama returned invalid structured chart analysis") from exc
-        if not isinstance(result, dict):
-            raise RuntimeError("Ollama returned invalid structured chart analysis")
-        return result
 
     def _chat(self, payload: dict[str, Any]) -> dict[str, Any]:
         model = payload.get("model")

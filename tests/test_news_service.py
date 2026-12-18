@@ -1,8 +1,10 @@
 from dataclasses import replace
 from datetime import UTC, datetime
 
+import pytest
 from sqlalchemy import select
 
+from app.connectors.forex_factory import _country_filter
 from app.models import EconomicEvent
 from app.news.contracts import CalendarEvent
 from app.services.news import (
@@ -124,8 +126,9 @@ def test_economic_event_history_returns_only_requested_past_releases(
     assert events[0].actual == "0.2%"
 
 
+@pytest.mark.parametrize("country", ["United States", "US", "USA", "USD"])
 def test_stored_calendar_supports_country_names_and_impact_filters(
-    db_session,
+    db_session, country,
 ) -> None:
     retrieved_at = datetime(2026, 7, 29, 10, 0, tzinfo=UTC)
     db_session.add_all(
@@ -174,9 +177,10 @@ def test_stored_calendar_supports_country_names_and_impact_filters(
         db_session,
         start=datetime(2026, 7, 29, tzinfo=UTC).date(),
         end=datetime(2026, 7, 29, tzinfo=UTC).date(),
-        countries=("United States",),
+        countries=(country,),
         minimum_importance=2,
         source="stored-calendar-test",
     )
 
     assert [event.source_event_id for event in events] == ["usd-high"]
+    assert _country_filter([country]) == frozenset({"USD"})

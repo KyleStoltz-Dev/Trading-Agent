@@ -8,7 +8,7 @@ import stat
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -58,6 +58,7 @@ from app.services.analytics import build_edge_report
 from app.services.broker_review import broker_trade_review
 from app.services.broker_selection import selected_account_broker_connection
 from app.services.broker_sync import synchronize_broker
+from app.services.calendar_requests import ground_today_brief_heading, resolve_calendar_arguments
 from app.services.catalog import active_instrument_specification
 from app.services.chart_analysis import SYSTEM_PROMPT, analyze_chart
 from app.services.conversations import (
@@ -97,6 +98,7 @@ from app.services.news import (
     stored_economic_calendar,
 )
 from app.services.risk import calculate_broker_position_size, calculate_position_size
+from app.services.sizing_response import position_size_response
 from app.services.strategy_definitions import (
     canonical_strategy_definition,
     create_validated_strategy_version,
@@ -336,6 +338,8 @@ class TradingAgent:
         self.last_tool_audit: AuditedToolExecutor | None = None
         self._preloaded_trade_context = False
         self._conversation_session_id: uuid.UUID | None = None
+        self._position_size_response: str | None = None
+        self._request_local_date: date | None = None
 
     def _require_scope(self) -> RequestScope:
         if self.scope is None:
@@ -493,6 +497,13 @@ class TradingAgent:
             playbook_version_id=self.active_playbook_version_id,
         )
         self.last_tool_audit = execute_tool
+        self._position_size_response = None
+        tool_calls: list[str] = []
+
+        def execute_and_track(name: str, arguments: dict[str, Any]) -> str:
+            tool_calls.append(name)
+            return execute_tool(name, arguments)
+
         self._conversation_session_id = conversation_session_id
         try:
             response = self.provider.complete(
@@ -500,7 +511,7 @@ class TradingAgent:
                 message=request.message,
                 history=request.history,
                 tools=self._tools,
-                execute_tool=execute_tool,
+                execute_tool=execute_and_track,
                 max_tool_rounds=self.policy.policy.tool_policy.max_tool_rounds,
                 model=request.route.model,
                 reasoning_effort=request.route.reasoning_effort,
@@ -508,7 +519,14 @@ class TradingAgent:
             )
         finally:
             self._conversation_session_id = None
+        if (
+            re.match(r"^\s*(?:please\s+)?size\b", message, re.IGNORECASE)
+            and tool_calls == ["calculate_position_size"]
+            and self._position_size_response is not None
+        ):
+            response = self._position_size_response
         response = _compact_repeated_fragment_clarification(message, response)
+        response = ground_today_brief_heading(message, response, self._request_local_date)
         active_strategy = (
             strategy_by_version_id(
                 self.db,
@@ -625,6 +643,7 @@ class TradingAgent:
             )
         harness_instructions = self.last_harness_context.render()
         current_local_time = datetime.now().astimezone()
+        self._request_local_date = current_local_time.date()
         instructions = (
             f"{AGENT_INSTRUCTIONS}\n\n{self.policy.instructions}\n\n"
             "CURRENT LOCAL CLOCK\n"
@@ -819,6 +838,7 @@ class TradingAgent:
                 raise ValueError(
                     f"planned R must be at least {minimum_planned_r} for the active strategy"
                 )
+            self._position_size_response = position_size_response(request, result)
             self._reference(
                 "calculation",
                 "Deterministic position-size calculator",
@@ -1525,8 +1545,23 @@ class TradingAgent:
             )
 
         if name == "get_economic_calendar":
+            resolved_arguments = resolve_calendar_arguments(
+                self._current_user_message, arguments, self._request_local_date,
+            )
+            today_only = resolved_arguments is not arguments
+            arguments = resolved_arguments
             start_date = date.fromisoformat(arguments["start"])
             end_date = date.fromisoformat(arguments["end"])
+            local_start = local_end = None
+            if today_only:
+                # Provider date windows are UTC. Fetch every UTC date overlapping
+                # the local day, then filter by exact instants (including DST).
+                local_start = datetime.combine(start_date, time.min).astimezone(UTC)
+                local_end = datetime.combine(
+                    end_date + timedelta(days=1), time.min,
+                ).astimezone(UTC)
+                start_date = local_start.date()
+                end_date = (local_end - timedelta(microseconds=1)).date()
 
             async def read_calendar():
                 connector = create_news_connector(self.settings)
@@ -1557,6 +1592,10 @@ class TradingAgent:
             else:
                 store_calendar_events(self.db, events)
                 evidence_mode = "live_refresh"
+            if local_start is not None and local_end is not None:
+                events = tuple(
+                    event for event in events if local_start <= event.scheduled_at < local_end
+                )
             for event in events:
                 self._external_reference("calendar", event.title, event)
             evidence = _untrusted_content(

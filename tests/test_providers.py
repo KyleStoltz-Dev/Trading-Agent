@@ -13,6 +13,13 @@ from app.providers.openai_provider import OpenAIProvider
 from app.system_resources import GIB, ResourceSnapshot
 
 
+@pytest.fixture(autouse=True)
+def isolated_mock_runtime_lock(monkeypatch, tmp_path):
+    # Mock HTTP adapters must not contend with a user's actual local model.
+    # Explicit lock paths in lock-behavior tests still override this default.
+    monkeypatch.setenv("OLLAMA_RUNTIME_LOCK_PATH", str(tmp_path / "mock-runtime.lock"))
+
+
 class FakeResponses:
     def __init__(self, outputs):
         self.outputs = iter(outputs)
@@ -582,7 +589,35 @@ def test_ollama_chart_analysis_uses_images_and_json_schema() -> None:
     assert captured["format"] == schema
     assert captured["messages"][1]["images"]
     assert captured["options"]["temperature"] == 0
+    assert captured["options"]["num_predict"] == 3600
     client.close()
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_chart_generation_has_one_bounded_retry(recover):
+    requests = []
+
+    def handler(request):
+        requests.append(json.loads(request.content))
+        content = '{"visible_facts": []}' if recover and len(requests) == 2 else ""
+        return httpx.Response(200, json={
+            "message": {"content": content}, "prompt_eval_count": 10, "eval_count": 20,
+        })
+
+    with httpx.Client(base_url="http://127.0.0.1:11434",
+                      transport=httpx.MockTransport(handler)) as client:
+        provider = OllamaProvider(Settings(resource_aware_model_routing=False), client=client)
+        args = dict(image_bytes=b"test", content_type="image/png", user_context="test",
+                    instructions="test", output_schema={"type": "object"})
+        if recover:
+            assert provider.analyze_chart(**args) == {"visible_facts": []}
+        else:
+            with pytest.raises(RuntimeError, match="after a bounded retry"):
+                provider.analyze_chart(**args)
+        assert len(requests) == 2
+        assert requests[1]["think"] is False
+        assert requests[1]["options"]["num_predict"] == 1800
+        assert provider.last_usage.output_tokens == 40
 
 
 def test_ollama_smoke_test_generates_a_small_response() -> None:

@@ -173,12 +173,14 @@ def model_trade_context_payload(stored: dict[str, Any], broker: dict[str, Any]) 
         read = missing.get("read") if isinstance(missing, dict) else str(missing)
         if read == "broker":
             message = "Read-only broker market data is unavailable."
+            model_broker["positions"] = None
         elif read == "quote":
             message = "The current broker quote is unavailable."
         elif read == "account":
             message = "Current broker account state is unavailable."
         elif read == "positions":
             message = "Current broker positions are unavailable."
+            model_broker["positions"] = None
         elif str(read).startswith("candles:"):
             timeframe = str(read).partition(":")[2]
             message = f"Broker candles are unavailable for {timeframe}."

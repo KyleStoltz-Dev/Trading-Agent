@@ -238,7 +238,12 @@ TOOLS = [
     {
         "type": "function",
         "name": "list_trade_plans",
-        "description": "List recent journaled trade plans.",
+        "description": (
+            "List recent saved journal plans, including synthetic plans. For a general "
+            "review of recent trades, check these alongside broker history; an empty "
+            "broker ledger does not mean the journal is empty. Plans are not fills; "
+            "their quantity is planned, never broker-reported."
+        ),
         "strict": True,
         "parameters": _object_schema(
             {"limit": {"type": "integer", "minimum": 1, "maximum": 100}},
@@ -255,7 +260,15 @@ TOOLS = [
     {
         "type": "function",
         "name": "create_trade_plan",
-        "description": "Journal a trade plan after terminal confirmation.",
+        "description": (
+            "Journal a trade plan after terminal confirmation. Copy the trader's reason "
+            "into thesis and their invalidation into invalidation; neither may be empty. "
+            "Numeric strings must contain plain decimals, without percent signs, currency "
+            "symbols, or commas (risk_percent: '0.5', not '0.5%'). Unknown optional values "
+            "must be JSON null, never empty strings. For manual sizing set sizing_provider, "
+            "sizing_symbol and available_margin to null, conversion_rate_to_account to '1' "
+            "and estimated_slippage to '0' unless the trader supplied other values."
+        ),
         "strict": True,
         "parameters": _object_schema(
             {
@@ -435,7 +448,10 @@ TOOLS = [
         "name": "analyze_chart",
         "description": (
             "Analyze a PNG, JPEG, or WebP chart and, when known, attach it to the "
-            "current trade as before-entry, entry, management, or exit evidence."
+            "current trade as before-entry, entry, management, or exit evidence. "
+            "Instrument, timeframe, trade reference, and evidence stage may all be null. "
+            "Do not demand those values before analyzing an explicitly supplied image; "
+            "the vision analysis identifies visible labels and preserves unknown metadata."
         ),
         "strict": True,
         "parameters": _object_schema(
@@ -567,7 +583,10 @@ TOOLS = [
     {
         "type": "function",
         "name": "get_market_news",
-        "description": "Get timestamped economic news metadata and provider summaries.",
+        "description": (
+            "Get article headlines and provider summaries, not scheduled releases. "
+            "For today's economic news or scheduled events, use get_economic_calendar first."
+        ),
         "strict": True,
         "parameters": _object_schema(
             {
@@ -594,6 +613,10 @@ TOOLS = [
                     "type": ["integer", "null"],
                     "minimum": 1,
                     "maximum": 3650,
+                    "description": (
+                        "Use JSON null for no date filter. Otherwise use a whole number "
+                        "of days, never a quoted string or the word 'null'."
+                    ),
                 },
             },
             ["limit", "days"],
@@ -630,8 +653,14 @@ TOOLS = [
         "strict": True,
         "parameters": _object_schema(
             {
-                "start": {"type": "string"},
-                "end": {"type": "string"},
+                "start": {
+                    "type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$",
+                    "description": "First calendar date, YYYY-MM-DD only; no time or timezone.",
+                },
+                "end": {
+                    "type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$",
+                    "description": "Last calendar date (inclusive), YYYY-MM-DD only.",
+                },
                 "countries": {"type": "array", "items": {"type": "string"}},
                 "minimum_importance": {
                     "type": "integer",

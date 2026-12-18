@@ -150,6 +150,21 @@ def summarize_broker_trades(
     )
 
 
+def parse_review_days(value: object) -> int | None:
+    """Normalize local-model JSON string encodings without guessing a time window."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped == "null":
+            return None
+        if stripped.isascii() and stripped.isdecimal():
+            value = int(stripped)
+    if value is None:
+        return None
+    if type(value) is not int or not 1 <= value <= 3650:
+        raise ValueError("days must be an integer between 1 and 3650, or JSON null (not a string)")
+    return value
+
+
 def broker_trade_review(
     db: Session,
     *,
@@ -158,6 +173,9 @@ def broker_trade_review(
     days: int | None = None,
 ) -> BrokerTradeReview:
     """Review completed broker-imported trades without requesting new broker data."""
+    if type(limit) is not int or not 1 <= limit <= 200:
+        raise ValueError("limit must be an integer between 1 and 200")
+    days = parse_review_days(days)
     validate_scope(db, scope)
     account = db.scalar(
         select(TradingAccount).where(
